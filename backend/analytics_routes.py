@@ -1087,6 +1087,7 @@ def register_analytics_routes(app, db):
                 "text": scrub(r["content"]),
                 "mode": meta.get("mode"),
                 "voice": bool(meta.get("voice")),
+                "provider": meta.get("provider") if r["role"] == "assistant" else None,
                 "ts": r["created_at"].isoformat() if r["created_at"] else None,
             })
 

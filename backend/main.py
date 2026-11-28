@@ -4050,7 +4050,9 @@ async def _finish_chat_turn(prep: Dict[str, Any], user_id: int, message: str,
     if persona and persona != "fredi":
         _meta["persona"] = persona
     await message_repo.save(user_id, "user", message, _meta)
-    await message_repo.save(user_id, "assistant", response_text, _meta)
+    provider = getattr(mode_instance, "reply_provider", None)
+    assistant_meta = dict(_meta, provider=provider) if provider and not is_tech_fail(response_text) else _meta
+    await message_repo.save(user_id, "assistant", response_text, assistant_meta)
 
     await log_event(user_id, "chat", {
         "mode": mode_name,
