@@ -8,6 +8,7 @@
 import time
 import aiohttp
 import asyncio
+from contextvars import ContextVar
 import json
 import logging
 import os
@@ -245,6 +246,9 @@ async def call_deepseek_streaming(prompt: str, max_tokens: int = 500, temperatur
             yield chunk
 
 
+reply_provider = ContextVar("reply_provider", default=None)
+
+
 class AIService:
     """Сервис для работы с DeepSeek API"""
 
@@ -341,6 +345,7 @@ class AIService:
                         delta = choices[0].get("delta") or {}
                         text = delta.get("content") or delta.get("refusal")
                         if text:
+                            reply_provider.set("openai")
                             yield text
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
             logger.warning("Basic chat OpenAI stream failed: %s", type(exc).__name__)
@@ -439,6 +444,8 @@ class AIService:
                         return None
 
                     logger.info(f"💬 Ответ ИИ после очистки: {len(result)} символов")
+                    if result:
+                        reply_provider.set("deepseek")
                     return result
                     
                 elif response.status == 400:
@@ -586,6 +593,8 @@ class AIService:
                     
                     logger.info(f"✅ DeepSeek ответ успешно получен (длина после очистки: {len(result)} символов)")
                     self._deepseek_ok_ts = time.time()
+                    if result:
+                        reply_provider.set("deepseek")
                     return result
                     
                 elif response.status == 400:
@@ -722,6 +731,8 @@ class AIService:
             text = text.strip()
             if text:
                 logger.warning("↩️ SPARE_CALL: ответил дополнительный вызов, %d знаков", len(text))
+            if text:
+                reply_provider.set("deepseek")
             return text or None
         except Exception as e:
             logger.error("❌ spare call error: %s", e)
@@ -751,6 +762,7 @@ class AIService:
                                       json_mode=json_mode,
                                       timeout=timeout)
         if text:
+            reply_provider.set("kimi")
             if report:
                 self.last_provider = "kimi"
                 LAST_AI_FAIL["last_provider"] = "kimi"
@@ -993,6 +1005,7 @@ class AIService:
                             if _ttft is None:
                                 _ttft = time.time() - _t0
                             _chars += len(content)
+                            reply_provider.set("deepseek")
                             yield content
         except asyncio.TimeoutError:
             logger.error("❌ DeepSeek streaming timeout: тишина 45с или поток дольше 300с, "

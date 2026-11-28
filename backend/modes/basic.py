@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Dict, Any, AsyncGenerator, List, Optional
 
 from modes.base_mode import BaseMode
-from services.ai_service import AIService, DEEPSEEK_FAST_MODEL, TECH_FAIL_REPLY, tech_fail_reply
+from services.ai_service import AIService, DEEPSEEK_FAST_MODEL, TECH_FAIL_REPLY, reply_provider, tech_fail_reply
 
 # Поведенческие правила Фреди — общие для всех режимов. В BasicMode профиль
 # юзера ещё не пройден, но запреты на шаблонные открывашки, переадресацию
@@ -311,6 +311,7 @@ class BasicMode(BaseMode):
         self._has_profile = has_profile
 
         self.ai_service = AIService()
+        self.reply_provider = None
         self.user_name = getattr(context, "name", "") or ""
         self.gender = getattr(context, "gender", None) if context else None
         # Город нужен tool'у get_weather, чтобы не переспрашивать у юзера.
@@ -827,24 +828,14 @@ class BasicMode(BaseMode):
         используется и для DeepSeek (system-сообщение), и для Claude (где
         дополнительно кешируется через cache_control для роста cache hit rate)."""
         few_shot = (
-            "\nПРИМЕРЫ ХОРОШИХ ОТВЕТОВ (без открывашек, с называнием паттерна):\n\n"
-            "Пользователь: Я застрял. Ничего не хочу делать.\n"
-            "Фреди: Это часто не лень, а истощение — мозг защищает себя через апатию. "
-            "На сегодня дай себе один час «пусто», без планов, и заметь к вечеру: стало "
-            "легче или тяжелее. От этой точки построим дальше.\n\n"
-            "Пользователь: Не могу удержать внимание на работе. Постоянно отвлекаюсь.\n"
-            "Фреди: Дело редко в воле — чаще в среде: телефон рядом, нет паузы между "
-            "задачами. Попробуй два дня работать интервалами по 25 минут с обязательной "
-            "5-минутной паузой, а телефон на это время — в другую комнату. Через два дня "
-            "вернись с цифрами, что вышло.\n\n"
-            "Пользователь: Боюсь начальницу. С ней теряюсь и заикаюсь.\n"
-            "Фреди: Это не про неё лично — это иерархическая блокировка: голос пропадает в "
-            "момент, когда мозг считывает «выше тебя по статусу». Перед следующим разговором "
-            "запиши три ключевые мысли, которые хочешь донести — они станут якорем, когда тело "
-            "начинает плыть. Что именно она делает, что выбивает сильнее всего?\n\n"
-            "Пользователь: Всё хорошо.\n"
-            "Фреди: Тогда побудем здесь. Если есть что-то небольшое, что хочется обсудить — "
-            "расскажи, а если нет — просто присутствие тоже работа.\n"
+            "\nПримеры разной длины и формы ответа:\n"
+            "Пользователь: Мне некому это поручить.\n"
+            "Фреди: Тогда делегирование отпадает. Какая задача сейчас "
+            "отнимает больше всего сил? Попробуем упростить именно её.\n\n"
+            "Пользователь: Она в сети, но мне не отвечает.\n"
+            "Фреди: Видно, что ответа пока нет. По статусу в сети трудно "
+            "понять почему. Если тебе важно прояснить ситуацию, можно один "
+            "раз прямо спросить, удобно ли ей сейчас поговорить.\n"
         )
         name = self._persona_name()
         if not name:
@@ -1477,8 +1468,11 @@ class BasicMode(BaseMode):
             "Служебную строку с датой не цитируй. Если человек задал прямой "
             "вопрос — сначала ответ на него, потом всё остальное. Объём — по "
             "теме: 2–3 предложения на простой запрос, до 5–6 на серьёзный. "
-            "Назови паттерн прямо, дай 1–2 применимых шага. Адаптируй тон под "
-            "эмоцию.\n"
+            "Учти последнее уточнение: если человек сказал, что совет невыполним, "
+            "предложи другой вариант. Если уместно, предложи один посильный шаг. "
+            "Формулируй догадки как версии и отделяй их от фактов, особенно о чужих мотивах. "
+            "Используй род, который человек применил к себе; если неясно, избегай форм с родом. "
+            "Выбирай форму ответа по запросу, без обязательного разбора, списка или вопроса.\n"
             "Если для ответа нужны актуальные данные (цены, конкретные модели "
             "товаров, текущая дата, погода, новости, события после обучения) — "
             "СНАЧАЛА вызови соответствующий tool, потом отвечай по делу. "
@@ -1604,6 +1598,8 @@ class BasicMode(BaseMode):
         system_text = self._build_system_prompt_block()
         user_text = self._build_user_message_block(question)
 
+        reply_provider.set(None)
+        self.reply_provider = None
         openai_enabled = bool(os.getenv("OPENAI_API_KEY", "").strip())
         if openai_enabled and try_openai:
             chunks = [delta async for delta in self.ai_service.stream_basic_openai(
@@ -1611,6 +1607,7 @@ class BasicMode(BaseMode):
             )]
             text = "".join(chunks)
             if text.strip():
+                self.reply_provider = "openai"
                 return text
 
         # Опциональный путь Claude — включается мастер-флагом USE_ANTHROPIC
@@ -1638,6 +1635,7 @@ class BasicMode(BaseMode):
                     model=model,
                 )
                 if text:
+                    self.reply_provider = "anthropic"
                     return text
                 logger.info("Anthropic returned empty / failed, falling back to DeepSeek")
         except Exception as e:
@@ -1652,6 +1650,7 @@ class BasicMode(BaseMode):
                 temperature=temperature, model=ANSWER_MODEL, thinking=False
             )
             if result:
+                self.reply_provider = reply_provider.get()
                 return result
             logger.info("DeepSeek primary returned empty, trying flat fallback")
         except Exception as e:
@@ -1660,9 +1659,12 @@ class BasicMode(BaseMode):
         # Последний рубеж: плоский промпт через _simple_call.
         flat_prompt = system_text + "\n\n" + user_text
         try:
-            return await self.ai_service._simple_call(
+            result = await self.ai_service._simple_call(
                 flat_prompt, max_tokens=max(max_tokens - 100, 200), temperature=temperature
             )
+            if result:
+                self.reply_provider = reply_provider.get()
+            return result
         except Exception as e:
             logger.error(f"DeepSeek fallback failed: {e}")
             return None
@@ -1701,27 +1703,6 @@ class BasicMode(BaseMode):
                 f"{self._current_emotion['instruction']}\n"
             )
 
-        few_shot = (
-            "\nПРИМЕРЫ ХОРОШИХ ОТВЕТОВ (без открывашек, с называнием паттерна):\n\n"
-            "Пользователь: Я застрял. Ничего не хочу делать.\n"
-            "Фреди: Это часто не лень, а истощение — мозг защищает себя через апатию. "
-            "На сегодня дай себе один час «пусто», без планов, и заметь к вечеру: стало "
-            "легче или тяжелее. От этой точки построим дальше.\n\n"
-            "Пользователь: Не могу удержать внимание на работе. Постоянно отвлекаюсь.\n"
-            "Фреди: Дело редко в воле — чаще в среде: телефон рядом, нет паузы между "
-            "задачами. Попробуй два дня работать интервалами по 25 минут с обязательной "
-            "5-минутной паузой, а телефон на это время — в другую комнату. Через два дня "
-            "вернись с цифрами, что вышло.\n\n"
-            "Пользователь: Боюсь начальницу. С ней теряюсь и заикаюсь.\n"
-            "Фреди: Это не про неё лично — это иерархическая блокировка: голос пропадает в "
-            "момент, когда мозг считывает «выше тебя по статусу». Перед следующим разговором "
-            "запиши три ключевые мысли, которые хочешь донести — они станут якорем, когда тело "
-            "начинает плыть. Что именно она делает, что выбивает сильнее всего?\n\n"
-            "Пользователь: Всё хорошо.\n"
-            "Фреди: Тогда побудем здесь. Если есть что-то небольшое, что хочется обсудить — "
-            "расскажи, а если нет — просто присутствие тоже работа.\n"
-        )
-
         user_block = self._build_user_block()
         # Блок «интуиции» по похожим разговорам — заполняется заранее в
         # process_question_streaming, тут просто читаем поле.
@@ -1734,13 +1715,13 @@ class BasicMode(BaseMode):
         # _cross_memory == "" и ничего не меняется.
         return (
             f"{self._cross_memory}{self.get_system_prompt()}\n\n"
-            f"{profile_block}{intuition_block}{user_block}\n{few_shot}\n"
+            f"{profile_block}{intuition_block}{user_block}\n"
             f"{memory_text}{rules_text}{golden_text}{emotion_instr}\n"
             f"История:\n{combined}\n\n"
             f"Пользователь: {question}\n\n"
             "Ответь без шаблонных открывашек. Объём — по теме: 2–3 предложения "
-            "на простой запрос, до 5–6 на серьёзный. Назови паттерн прямо, дай "
-            "1–2 применимых шага. Адаптируй тон под эмоцию."
+            "на простой запрос, до 5–6 на серьёзный. Учти последнее уточнение. "
+            "Если уместно, предложи один выполнимый шаг. Отделяй факты от догадок."
         )
 
     async def process_question_streaming(self, question: str) -> AsyncGenerator[str, None]:
@@ -1749,6 +1730,7 @@ class BasicMode(BaseMode):
         # и сколько сама модель думала до первого предложения. Без этого
         # спор «тяжёлый промпт или медленный провайдер» неразрешим — снаружи
         # видны только суммарные 15-18 секунд.
+        self.reply_provider = None
         _t0 = time.time()
 
         self.message_counter += 1
@@ -2008,6 +1990,7 @@ class BasicMode(BaseMode):
         first_out = True  # первое выданное предложение — с него режем зачин
         time_on = self._time_filter_on(question)
         async def provider_deltas():
+            reply_provider.set(None)
             if openai_enabled:
                 received_text = False
                 async for delta in self.ai_service.stream_basic_openai(
@@ -2028,6 +2011,8 @@ class BasicMode(BaseMode):
             async for delta in provider_deltas():
                 if not delta:
                     continue
+                if delta.strip():
+                    self.reply_provider = reply_provider.get()
                 buffer += delta
                 ready, buffer = _split_stream_buffer(buffer)
                 for sent in ready:
