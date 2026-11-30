@@ -333,7 +333,7 @@ for _num, _title in KLYUCHI_CATALOG:
         "care": "Слушайте в наушниках, в спокойной обстановке, не за рулём.",
     }
 
-    if _num in {"0.4", "1.1", "1.2", "1.3"}:
+    if _num in {"0.4", "1.1", "1.2", "1.3", "1.5", "1.6", "2.1", "2.2", "2.3"}:
         product = PRODUCTS["klyuchi-" + _num.replace(".", "-")]
         product.pop("preorder")
         product.pop("preorder_text")
