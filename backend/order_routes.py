@@ -269,7 +269,7 @@ PRODUCTS = {
 # KEYS_ALL). Запись выйдет — задать KLYUCHI_LINK_<номер>, например
 # KLYUCHI_LINK_0_2, и ссылка начнёт уходить сразу; тем, кто оформил
 # предзаказ раньше, её отправляют вручную — уведомление о каждом приходит.
-KLYUCHI_PREORDER = [
+KLYUCHI_CATALOG = [
     ("0.4", "Решать и изобретать"),
     ("1.1", "Число и алгебра"),
     ("1.2", "Геометрия и пространство"),
@@ -315,7 +315,7 @@ KLYUCHI_PREORDER = [
     ("7.1", "Музыка"),
     ("7.2", "Изображение и композиция"),
 ]
-for _num, _title in KLYUCHI_PREORDER:
+for _num, _title in KLYUCHI_CATALOG:
     PRODUCTS["klyuchi-" + _num.replace(".", "-")] = {
         "amount": "690.00",
         "title": "«Ключи». Запись %s «%s» — предзаказ" % (_num, _title),
@@ -332,6 +332,14 @@ for _num, _title in KLYUCHI_PREORDER:
         "link_label": "Слушать",
         "care": "Слушайте в наушниках, в спокойной обстановке, не за рулём.",
     }
+
+    if _num in {"0.4", "1.1", "1.2", "1.3"}:
+        product = PRODUCTS["klyuchi-" + _num.replace(".", "-")]
+        product.pop("preorder")
+        product.pop("preorder_text")
+        product["title"] = f"«Ключи». Запись {_num} «{_title}»"
+        product["short"] = f"записи «{_title}»"
+        product["letter_name"] = f"Аудиосерия «Ключи», запись {_num} «{_title}» — 15 минут."
 
 
 def _digital_link(prod: dict) -> str:
