@@ -18,6 +18,7 @@ order_routes.py — продажа товаров напрямую, мимо Ozo
 """
 
 import base64
+import hmac
 import logging
 import os
 import random
@@ -36,7 +37,7 @@ def _check_admin(token):
     expected = (os.environ.get("ADMIN_TOKEN") or "").strip()
     if not expected:
         raise HTTPException(status_code=503, detail={"error": "admin_disabled"})
-    if not token or token != expected:
+    if not token or not hmac.compare_digest(str(token).encode(), expected.encode()):
         raise HTTPException(status_code=401, detail={"error": "unauthorized"})
 
 
@@ -263,12 +264,15 @@ PRODUCTS = {
     },
 }
 
-# Остальные 46 записей «Ключей» — предзаказ по 690 ₽ (владелец 25.10.2026:
-# «на все остальные ключи напиши предзаказ и сформируй их как товары»).
-# Номер и название — как в программе серии (магазин, tools/build_magazin.py,
-# KEYS_ALL). Запись выйдет — задать KLYUCHI_LINK_<номер>, например
-# KLYUCHI_LINK_0_2, и ссылка начнёт уходить сразу; тем, кто оформил
-# предзаказ раньше, её отправляют вручную — уведомление о каждом приходит.
+# Остальные записи «Ключей» — по 690 ₽ (владелец 25.10.2026: «на все
+# остальные ключи напиши предзаказ и сформируй их как товары»). Номер и
+# название — как в программе серии (магазин, tools/build_magazin.py, KEYS_ALL).
+# По умолчанию запись — предзаказ. Запись вышла — добавить её номер в
+# KLYUCHI_RELEASED и задать KLYUCHI_LINK_<номер>, например KLYUCHI_LINK_1_5:
+# ссылка начнёт уходить сразу; тем, кто оформил предзаказ раньше, её
+# отправляют вручную — уведомление о каждом приходит.
+KLYUCHI_RELEASED = {"0.4", "1.1", "1.2", "1.3", "1.5", "1.6", "2.1", "2.2", "2.3"}
+
 KLYUCHI_CATALOG = [
     ("0.4", "Решать и изобретать"),
     ("1.1", "Число и алгебра"),
@@ -333,7 +337,7 @@ for _num, _title in KLYUCHI_CATALOG:
         "care": "Слушайте в наушниках, в спокойной обстановке, не за рулём.",
     }
 
-    if _num in {"0.4", "1.1", "1.2", "1.3", "1.5", "1.6", "2.1", "2.2", "2.3"}:
+    if _num in KLYUCHI_RELEASED:
         product = PRODUCTS["klyuchi-" + _num.replace(".", "-")]
         product.pop("preorder")
         product.pop("preorder_text")
@@ -428,6 +432,12 @@ def register_order_routes(app, db, limiter):
                 "pending": len(_PHONE_STATE["commands"])}
 
     # ---- Telegram-мост (бэкенд не заблокирован, в отличие от компьютера) ----
+    def _tg_client(total: int) -> httpx.AsyncClient:
+        # Как у ЮKassa: повтор только соединения, не запроса — отправка в
+        # Telegram не задвоится, а обрыв на рукопожатии не роняет запрос.
+        return httpx.AsyncClient(timeout=httpx.Timeout(total, connect=6.0),
+                                 transport=httpx.AsyncHTTPTransport(retries=3))
+
     def _tg_token():
         return (os.environ.get("TELEGRAM_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
 
@@ -437,7 +447,7 @@ def register_order_routes(app, db, limiter):
         token = _tg_token()
         if not token:
             return {"ok": False, "error": "TELEGRAM_TOKEN не задан"}
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with _tg_client(20) as client:
             r = await client.get("https://api.telegram.org/bot%s/getUpdates" % token,
                                  params={"limit": "20"})
         data = r.json()
@@ -463,7 +473,7 @@ def register_order_routes(app, db, limiter):
                    "text": (body.get("text") or "")[:4096]}
         if parse_mode:
             payload["parse_mode"] = parse_mode
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with _tg_client(20) as client:
             r = await client.post("https://api.telegram.org/bot%s/sendMessage" % token,
                                   json=payload)
         return {"ok": r.status_code == 200, "status": r.status_code, "body": r.text[:300]}
@@ -475,7 +485,7 @@ def register_order_routes(app, db, limiter):
         token = _tg_token()
         if not token:
             return {"ok": False, "error": "TELEGRAM_TOKEN не задан"}
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with _tg_client(20) as client:
             r = await client.get("https://api.telegram.org/bot%s/getMe" % token)
         j = r.json()
         res = j.get("result") or {}
@@ -501,7 +511,7 @@ def register_order_routes(app, db, limiter):
         dg_key = (os.environ.get("DEEPGRAM_API_KEY") or "").strip()
         if not dg_key:
             return {"ok": False, "error": "DEEPGRAM_API_KEY не задан"}
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with _tg_client(60) as client:
             r = await client.get("https://api.telegram.org/bot%s/getUpdates" % token,
                                  params={"limit": "30"})
             upd = r.json()
@@ -556,7 +566,7 @@ def register_order_routes(app, db, limiter):
         if not data:
             return {"ok": False, "error": "пустой файл"}
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with _tg_client(60) as client:
                 r = await client.post(
                     "https://api.telegram.org/bot%s/sendPhoto" % token,
                     data={"chat_id": chat_id, "caption": caption[:1000],
