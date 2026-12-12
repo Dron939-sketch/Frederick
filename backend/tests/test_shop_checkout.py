@@ -78,6 +78,9 @@ class _App:
             return f
         return deco
 
+    # Админские маршруты в order_routes.py регистрируются через app.get.
+    get = post
+
 
 class _Req:
     def __init__(self, body):
@@ -333,15 +336,24 @@ def test_deputy_book_is_pdf_preorder_for_1490(monkeypatch):
 
 def test_all_other_keys_are_preorders_for_690(monkeypatch):
     # 25.10.2026: остальные 46 записей «Ключей» — предзаказ.
-    # 04.11.2026: 0.2 «Логика» вышла — живых две (0.1, 0.2), предзаказ 45.
+    # 04.11.2026: 0.2 «Логика» вышла. 30.11.2026: вышли 0.3 и записи из
+    # KLYUCHI_RELEASED — они продаются сразу, остальные по-прежнему предзаказ.
     mod, _ = _load()
-    keys = [k for k in mod.PRODUCTS if k.startswith("klyuchi-") and k not in ("klyuchi-01", "klyuchi-0-2")]
-    assert len(keys) == 45
+    released = {"klyuchi-" + n.replace(".", "-") for n in mod.KLYUCHI_RELEASED}
+    live = {"klyuchi-01", "klyuchi-0-2", "klyuchi-0-3"} | released
+    keys = [k for k in mod.PRODUCTS if k.startswith("klyuchi-") and k not in live]
+    assert len(keys) == 45 - 1 - len(mod.KLYUCHI_RELEASED)
     for k in keys:
         p = mod.PRODUCTS[k]
         assert p["amount"] == "690.00" and p["digital"] and p["preorder"]
+    for k in live:
+        p = mod.PRODUCTS[k]
+        assert p["amount"] == "690.00" and p["digital"]
+        assert "preorder" not in p and "preorder_text" not in p
+        assert "предзаказ" not in p["title"] and "предзаказ" not in p["letter_name"]
     assert mod.PRODUCTS["klyuchi-0-2"]["link_env"] == "KLYUCHI_LINK_0_2"
     assert "Логика" in mod.PRODUCTS["klyuchi-0-2"]["title"]
+    assert mod.PRODUCTS["klyuchi-1-5"]["link_env"] == "KLYUCHI_LINK_1_5"
     monkeypatch.delenv("KLYUCHI_LINK_6_10", raising=False)
     res, verify, mails, owner = _paid(monkeypatch, "klyuchi-6-10", "")
     assert res["preorder"] and "запись ещё готовится" in mails[0][2]
