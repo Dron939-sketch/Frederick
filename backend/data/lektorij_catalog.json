@@ -2490,6 +2490,69 @@
     }
    ]
   },
+  "kto-upravlyaet-smyslom": {
+   "title": "Кто управляет смыслом",
+   "url": "/blog/lektorij/kto-upravlyaet-smyslom/",
+   "description": "Бесплатный курс «Кто управляет смыслом»: как устроена информационная система вокруг вас и как действовать в ней честно — от цепочки смысла и агентов влияния до спора двух линий и доверия.",
+   "premium": false,
+   "lectures": [
+    {
+     "n": 1,
+     "title": "Цепочка смысла: факт, интерпретатор, проводник",
+     "url": "/blog/lekciya-smysl-1-cepochka-smysla.html"
+    },
+    {
+     "n": 2,
+     "title": "Позиция и антипозиция: две линии поля",
+     "url": "/blog/lekciya-smysl-2-poziciya-antipoziciya.html"
+    },
+    {
+     "n": 3,
+     "title": "От шамана до алгоритма: носитель меняет власть",
+     "url": "/blog/lekciya-smysl-3-ot-shamana-do-algoritma.html"
+    },
+    {
+     "n": 4,
+     "title": "Органы системы: что делает радио, кино, блогер, платформа",
+     "url": "/blog/lekciya-smysl-4-organy-sistemy.html"
+    },
+    {
+     "n": 5,
+     "title": "Агенты влияния: кому и почему вы верите",
+     "url": "/blog/lekciya-smysl-5-agenty-vliyaniya.html"
+    },
+    {
+     "n": 6,
+     "title": "Один кабинет: кто ведёт обе стороны",
+     "url": "/blog/lekciya-smysl-6-odin-kabinet.html"
+    },
+    {
+     "n": 7,
+     "title": "Убеждение или манипуляция: граница и сборка",
+     "url": "/blog/lekciya-smysl-7-ubezhdenie-ili-manipulyaciya.html"
+    },
+    {
+     "n": 8,
+     "title": "Как делать: задача и оппозиция",
+     "url": "/blog/lekciya-smysl-8-kak-delat.html"
+    },
+    {
+     "n": 9,
+     "title": "Две линии: как организовать позицию и оппозицию",
+     "url": "/blog/lekciya-smysl-9-dve-linii-kak-organizovat.html"
+    },
+    {
+     "n": 10,
+     "title": "Доверие как система: как построить и не сломать",
+     "url": "/blog/lekciya-smysl-10-doverie-kak-sistema.html"
+    },
+    {
+     "n": 11,
+     "title": "Агенты: где искать, как растить",
+     "url": "/blog/lekciya-smysl-11-agenty-gde-iskat-kak-rastit.html"
+    }
+   ]
+  },
   "lazejka": {
    "title": "Лазейка",
    "url": "/blog/lektorij/lazejka/",
