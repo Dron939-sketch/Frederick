@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 from db import Database
 from cache import RedisCache
-from services.ai_service import (AIService, TECH_FAIL_REPLY, is_tech_fail,
+from services.ai_service import (AIService, TECH_FAIL_REPLY, is_tech_fail, openai_primary,
                                 tech_fail_reply, is_thought_fallback,
                                 profile_looks_complete)
 import premium_gate
@@ -4075,9 +4075,7 @@ async def _try_freddy(prep: Dict[str, Any], user_id: int, message: str) -> Optio
     всё заново. Человек ждал две генерации вместо одной; в замерах это
     было видно как 9 лишних секунд между подготовкой и первой дельтой.
     """
-    if prep["has_profile"] or (
-        prep["mode_name"] == "basic" and os.getenv("OPENAI_API_KEY", "").strip()
-    ):
+    if prep["has_profile"] or (prep["mode_name"] == "basic" and openai_primary()):
         return None
     try:
         freddy = get_freddy_service()

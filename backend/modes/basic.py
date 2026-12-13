@@ -16,7 +16,8 @@ from datetime import datetime
 from typing import Dict, Any, AsyncGenerator, List, Optional
 
 from modes.base_mode import BaseMode
-from services.ai_service import AIService, DEEPSEEK_FAST_MODEL, TECH_FAIL_REPLY, reply_provider, tech_fail_reply
+from services.ai_service import (AIService, DEEPSEEK_FAST_MODEL, TECH_FAIL_REPLY, openai_enabled,
+                                 openai_primary, reply_provider, tech_fail_reply)
 
 # Поведенческие правила Фреди — общие для всех режимов. В BasicMode профиль
 # юзера ещё не пройден, но запреты на шаблонные открывашки, переадресацию
@@ -1591,7 +1592,10 @@ class BasicMode(BaseMode):
 
         По умолчанию — DeepSeek с system+user сплитом: сохраняет весь
         промпт-инжиниринг BasicMode (пресет, few-shot, память, профиль,
-        эмоцию, историю) и роли сообщений. Claude на входном чате включается
+        эмоцию, историю) и роли сообщений. Если DeepSeek не ответил, его
+        тупики уходят в запасные двигатели — GPT, затем Kimi
+        (AIService.reserve_call). GPT первым — только при
+        FREDI_CHAT_PRIMARY=openai. Claude на входном чате включается
         ТОЛЬКО при USE_ANTHROPIC=1 — тогда работает путь с tool-use
         (дата/погода/веб-поиск) и кешированным системным префиксом.
         """
@@ -1600,8 +1604,8 @@ class BasicMode(BaseMode):
 
         reply_provider.set(None)
         self.reply_provider = None
-        openai_enabled = bool(os.getenv("OPENAI_API_KEY", "").strip())
-        if openai_enabled and try_openai:
+        openai_first = openai_primary()
+        if openai_first and try_openai:
             chunks = [delta async for delta in self.ai_service.stream_basic_openai(
                 system_text, user_text, max_tokens
             )]
@@ -1618,7 +1622,7 @@ class BasicMode(BaseMode):
                 is_available as _anthropic_available,
                 pick_model,
             )
-            if not openai_enabled and _anthropic_available():
+            if not openai_first and _anthropic_available():
                 # Hero-режим: для первых N ходов сессии можно подсунуть Opus
                 # (см. ANTHROPIC_HERO_MODEL/_TURNS env). По умолчанию всегда
                 # Sonnet. Передаём 1-based turn index = message_counter.
@@ -1975,10 +1979,10 @@ class BasicMode(BaseMode):
         В этих случаях вызывающий откатывается на блокирующий путь.
         """
         # Anthropic tool-use несовместим с этим стримом — уступаем блокирующему.
-        openai_enabled = bool(os.getenv("OPENAI_API_KEY", "").strip())
+        openai_first = openai_primary()
         try:
             from services.anthropic_client import is_available as _anthropic_available
-            if not openai_enabled and _anthropic_available():
+            if not openai_first and _anthropic_available():
                 return
         except Exception:
             pass
@@ -1990,8 +1994,12 @@ class BasicMode(BaseMode):
         first_out = True  # первое выданное предложение — с него режем зачин
         time_on = self._time_filter_on(question)
         async def provider_deltas():
+            # DeepSeek первым (с 13.12.2026). Его отказы поток сам отдаёт в
+            # запасные — GPT, затем Kimi (spare_call → reserve_call). Сюда
+            # остаётся случай, когда DeepSeek закончил поток без единого
+            # слова и без ошибки: тогда отвечает GPT потоком.
             reply_provider.set(None)
-            if openai_enabled:
+            if openai_first:
                 received_text = False
                 async for delta in self.ai_service.stream_basic_openai(
                     system_text, user_text, max_tokens
@@ -2001,11 +2009,19 @@ class BasicMode(BaseMode):
                     yield delta
                 if received_text:
                     return
+            received_text = False
             async for delta in self.ai_service._call_deepseek_streaming(
                 system_text, user_text, max_tokens=max_tokens,
                 temperature=temperature, model=ANSWER_MODEL, thinking=False
             ):
+                if delta.strip():
+                    received_text = True
                 yield delta
+            if not received_text and not openai_first and openai_enabled():
+                async for delta in self.ai_service.stream_basic_openai(
+                    system_text, user_text, max_tokens
+                ):
+                    yield delta
 
         try:
             async for delta in provider_deltas():

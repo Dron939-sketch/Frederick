@@ -249,6 +249,23 @@ async def call_deepseek_streaming(prompt: str, max_tokens: int = 500, temperatur
 reply_provider = ContextVar("reply_provider", default=None)
 
 
+def openai_enabled() -> bool:
+    """Есть ли ключ OpenAI — запасного двигателя после DeepSeek."""
+    return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
+
+def openai_primary() -> bool:
+    """GPT первым во входном чате — только по явному FREDI_CHAT_PRIMARY=openai.
+
+    С 13.12.2026 (решение владельца) Фреди отвечает DeepSeek, а GPT —
+    запасной: включается из тупиков DeepSeek через reserve_call. До этого
+    с 27.11 (#757) входной чат шёл через GPT первым при любом ключе OpenAI.
+    Переменная оставлена, чтобы вернуть прежний порядок без правки кода.
+    """
+    return openai_enabled() and \
+        os.getenv("FREDI_CHAT_PRIMARY", "deepseek").strip().lower() == "openai"
+
+
 class AIService:
     """Сервис для работы с DeepSeek API"""
 
@@ -364,7 +381,7 @@ class AIService:
                                                _retry_budget=_retry_budget)
         if out:
             return out
-        return await self.kimi_call("", prompt, max_tokens, temperature)
+        return await self.reserve_call("", prompt, max_tokens, temperature)
 
     async def _simple_call_deepseek(self, prompt: str, max_tokens: int = 500, temperature: float = 0.7,
                                     thinking: Optional[bool] = None,
@@ -526,7 +543,7 @@ class AIService:
             except Exception as e:
                 logger.error(f"Streaming error: {e}")
         if not _got:
-            _kimi = await self.kimi_call("", prompt, max_tokens, temperature)
+            _kimi = await self.reserve_call("", prompt, max_tokens, temperature)
             yield _kimi or ""
 
     async def _call_deepseek(self, system_prompt: str, user_prompt: str,
@@ -550,8 +567,8 @@ class AIService:
         """
         if not self.api_key:
             # Ключа DeepSeek нет вовсе — отвечает второй двигатель, если он включён.
-            return await self.kimi_call(system_prompt, user_prompt, max_tokens,
-                                        temperature, json_mode)
+            return await self.reserve_call(system_prompt, user_prompt, max_tokens,
+                                           temperature, json_mode)
         _model = model or DEEPSEEK_MODEL
         try:
             session = await self._get_session()
@@ -613,21 +630,21 @@ class AIService:
                             model=DEEPSEEK_MODEL, thinking=None,
                             json_mode=json_mode)
                     # Повтор на обычной модели тоже не прошёл — второй двигатель.
-                    return await self.kimi_call(system_prompt, user_prompt, max_tokens,
-                                                temperature, json_mode)
+                    return await self.reserve_call(system_prompt, user_prompt, max_tokens,
+                                                   temperature, json_mode)
                     
                 elif response.status == 401:
                     logger.error("❌ DeepSeek 401 error: Invalid API key")
                     logger.error(f"   API key (first 5 chars): {self.api_key[:5]}...")
                     _note_ai_fail("invalid_key", "DeepSeek 401: ключ не принят")
-                    return await self.kimi_call(system_prompt, user_prompt, max_tokens,
-                                                temperature, json_mode)
+                    return await self.reserve_call(system_prompt, user_prompt, max_tokens,
+                                                   temperature, json_mode)
                     
                 elif response.status == 429:
                     logger.error("❌ DeepSeek 429 error: Rate limit exceeded")
                     _note_ai_fail("rate_limited", "DeepSeek 429: слишком часто")
-                    return await self.kimi_call(system_prompt, user_prompt, max_tokens,
-                                                temperature, json_mode)
+                    return await self.reserve_call(system_prompt, user_prompt, max_tokens,
+                                                   temperature, json_mode)
                     
                 else:
                     logger.error(f"❌ DeepSeek error: {response.status}")
@@ -671,20 +688,20 @@ class AIService:
     async def spare_call(self, system_prompt: str, user_prompt: str,
                          max_tokens: int = 1000, temperature: float = 0.7,
                          status: Optional[int] = None) -> Optional[str]:
-        """Последний шанс: дополнительный вызов DeepSeek, затем — Kimi.
+        """Последний шанс: дополнительный вызов DeepSeek, затем запасные — GPT и Kimi.
 
         Порядок намеренный. DeepSeek дешевле и лучше держит наши промпты,
-        поэтому идёт первым; Kimi отвечает только если тот не дал ничего:
-        кончился баланс, чужой ключ, потерян маршрут, провайдер молчит.
-        Прежнее решение «запасной модели нет» (13.09.2026) отменено
-        06.11.2026 — появился ключ Moonshot.
+        поэтому идёт первым; запасные (reserve_call) отвечают только если тот
+        не дал ничего: кончился баланс, чужой ключ, потерян маршрут, провайдер
+        молчит. Прежнее решение «запасной модели нет» (13.09.2026) отменено
+        06.11.2026 — появился ключ Moonshot; GPT встал перед Kimi 13.12.2026.
         """
         text = await self._deepseek_spare(system_prompt, user_prompt,
                                           max_tokens, temperature, status)
         if text:
             return text
-        return await self.kimi_call(system_prompt, user_prompt, max_tokens,
-                                    temperature)
+        return await self.reserve_call(system_prompt, user_prompt, max_tokens,
+                                       temperature)
 
     async def _deepseek_spare(self, system_prompt: str, user_prompt: str,
                               max_tokens: int = 1000, temperature: float = 0.7,
@@ -738,6 +755,73 @@ class AIService:
             logger.error("❌ spare call error: %s", e)
             _note_ai_fail("spare_failed", str(e))
             return None
+
+    async def openai_call(self, system_prompt: str, user_prompt: str,
+                          max_tokens: int = 1000,
+                          json_mode: bool = False) -> Optional[str]:
+        """Один ответ GPT без потока — запасной путь после DeepSeek.
+
+        Модель та же, что у входного чата (OPENAI_BASIC_CHAT_MODEL). Температуру
+        не передаём: модели gpt-5 принимают только значение по умолчанию.
+        """
+        key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not key:
+            return None
+        model = os.getenv("OPENAI_BASIC_CHAT_MODEL", "gpt-5-mini")
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": user_prompt})
+        body = {
+            "model": model,
+            "messages": messages,
+            "max_completion_tokens": max_tokens,
+            "reasoning_effort": "minimal",
+            "store": False,
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        try:
+            session = await self._get_session()
+            async with session.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json=body,
+                timeout=aiohttp.ClientTimeout(total=45, connect=5),
+            ) as response:
+                if response.status != 200:
+                    logger.warning("OpenAI reserve HTTP %s model=%s", response.status, model)
+                    return None
+                data = await response.json()
+                choices = data.get("choices") or []
+                text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+                return text.strip() or None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            logger.warning("OpenAI reserve failed: %s", type(exc).__name__)
+            return None
+
+    async def reserve_call(self, system_prompt: str, user_prompt: str,
+                           max_tokens: int = 1000, temperature: float = 0.7,
+                           json_mode: bool = False) -> Optional[str]:
+        """Запасные двигатели по порядку, когда DeepSeek не ответил: GPT, затем Kimi.
+
+        Вызывается из всех тупиков DeepSeek: нет ключа, 401/402/429/5xx,
+        таймаут, пустой ответ. Без OPENAI_API_KEY сразу Kimi — как было до
+        13.12.2026. Ответ GPT помечается в reply_provider и last_provider,
+        чтобы в аналитике было видно, кто ответил.
+        """
+        if openai_enabled():
+            text = await self.openai_call(system_prompt, user_prompt,
+                                          max_tokens, json_mode)
+            if text:
+                reply_provider.set("openai")
+                self.last_provider = "openai"
+                LAST_AI_FAIL["last_provider"] = "openai"
+                logger.warning("🟢 OPENAI_FALLBACK: DeepSeek не ответил, ответил GPT "
+                               "(%d знаков)", len(text))
+                return text
+        return await self.kimi_call(system_prompt, user_prompt, max_tokens,
+                                    temperature, json_mode)
 
     async def kimi_call(self, system_prompt: str, user_prompt: str,
                         max_tokens: int = 1000, temperature: float = 0.7,
@@ -883,8 +967,8 @@ class AIService:
         падает, генератор просто завершится пустым, и вызывающий код
         откатится на блокирующий путь."""
         if not self.api_key:
-            _kimi = await self.kimi_call(system_prompt, user_prompt, max_tokens,
-                                         temperature)
+            _kimi = await self.reserve_call(system_prompt, user_prompt, max_tokens,
+                                            temperature)
             if _kimi:
                 yield _kimi
             return
@@ -1103,8 +1187,8 @@ class AIService:
                 return cached
 
         if not self.api_key:
-            _kimi = await self.kimi_call(system_prompt or self._get_system_prompt(mode, profile or {}),
-                                         message, max_tokens, temperature)
+            _kimi = await self.reserve_call(system_prompt or self._get_system_prompt(mode, profile or {}),
+                                            message, max_tokens, temperature)
             return _kimi or self._get_fallback_response(mode)
 
         # Определяем системный промпт
@@ -1189,20 +1273,20 @@ class AIService:
                     logger.error(f"DeepSeek API error: {response.status}")
                     # Ответ Kimi в кэш не кладём: кэш — это «DeepSeek ответил
                     # так», а запасной ответ не должен переживать основную модель.
-                    _kimi = await self.kimi_call(final_system_prompt, user_prompt,
-                                                 max_tokens, temperature)
+                    _kimi = await self.reserve_call(final_system_prompt, user_prompt,
+                                                    max_tokens, temperature)
                     return (self._clean_for_voice(_kimi) if _kimi
                             else self._get_fallback_response(mode))
         except asyncio.TimeoutError:
-            _kimi = await self.kimi_call(final_system_prompt, user_prompt,
-                                         max_tokens, temperature)
+            _kimi = await self.reserve_call(final_system_prompt, user_prompt,
+                                            max_tokens, temperature)
             if _kimi:
                 return self._clean_for_voice(_kimi)
             return "Извините, сервер временно перегружен. Попробуйте позже."
         except Exception as e:
             logger.error(f"DeepSeek API error: {e}")
-            _kimi = await self.kimi_call(final_system_prompt, user_prompt,
-                                         max_tokens, temperature)
+            _kimi = await self.reserve_call(final_system_prompt, user_prompt,
+                                            max_tokens, temperature)
             return (self._clean_for_voice(_kimi) if _kimi
                     else self._get_fallback_response(mode))
 
@@ -1235,8 +1319,8 @@ class AIService:
             presence_penalty: Штраф за новые темы
         """
         if not self.api_key:
-            _kimi = await self.kimi_call(system_prompt or self._get_system_prompt(mode, profile or {}),
-                                         message, max_tokens, temperature)
+            _kimi = await self.reserve_call(system_prompt or self._get_system_prompt(mode, profile or {}),
+                                            message, max_tokens, temperature)
             if _kimi:
                 yield self._clean_for_voice(_kimi)
                 return
