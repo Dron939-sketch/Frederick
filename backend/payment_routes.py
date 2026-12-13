@@ -61,12 +61,17 @@ def _validate_user_id(user_id):
         return None
 
 
+# Куда вернуть человека после оплаты, если страница не прислала адрес.
+# Раньше здесь стоял фронтенд на Render, который больше не отвечает.
+DEFAULT_RETURN_URL = "https://meysternlp.ru/fredi/"
+
+
 def _validate_return_url(url):
     if not url or not isinstance(url, str):
-        return "https://fredi-frontend.onrender.com"
+        return DEFAULT_RETURN_URL
     url = url.strip()[:MAX_URL_LENGTH]
-    if not url.startswith(("https://", "http://")):
-        return "https://fredi-frontend.onrender.com"
+    if not url.startswith(("https://", "http://")) or "onrender.com" in url:
+        return DEFAULT_RETURN_URL
     return url
 
 

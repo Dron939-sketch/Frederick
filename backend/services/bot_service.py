@@ -32,7 +32,11 @@ if not BACKEND_URL or "onrender.com" in BACKEND_URL:
     # бэкенд пересоздан под новым адресом — без этой правки бот MAX при
     # старте подписывался бы на мёртвый адрес.
     BACKEND_URL = "https://fffred-ddd989.mia0.amvera.tech"
-WEB_URL = os.environ.get("WEB_URL", "https://fredi-frontend.onrender.com").strip().rstrip("/")
+# Куда бот ведёт людей (приглашения на тест). Render, где жил старый
+# фронтенд, не отвечает: ссылка с onrender.com вела в никуда.
+WEB_URL = os.environ.get("WEB_URL", "").strip().rstrip("/")
+if not WEB_URL or "onrender.com" in WEB_URL:
+    WEB_URL = "https://meysternlp.ru/fredi"
 
 MSG_LINK_SUCCESS = "Привет, {name}! Аккаунт успешно привязан к Фреди. Теперь утренние сообщения будут приходить сюда."
 MSG_LINK_ERROR = "Неверная ссылка привязки. Попробуйте ещё раз из настроек Фреди."
