@@ -140,6 +140,12 @@ async def _cached(section: str) -> dict:
 # для поиска — /virtual-psychologist/.
 FREDI_FILTER = "ym:s:startURL=@'/fredi/' OR ym:s:startURL=@'/virtual-psychologist/'"
 SECTIONS["fredi"] = FREDI_FILTER
+# Посадочная Фреди для поиска. Счётчика приложения на ней нет, поэтому её
+# визиты берутся из счётчика сайта. С 11.11.2026 строка «Фреди» в отчёте
+# считалась только по счётчику приложения, и все, кто пришёл из поиска на
+# посадочную и не открыл приложение, из отчёта пропали: в цифрах это
+# выглядело как падение посещаемости Фреди.
+FREDI_LANDING_FILTER = "ym:s:startURL=@'/virtual-psychologist/'"
 # Чат с личностями /chat/ (10.10.2026): разговаривают там же, на том же
 # движке, поэтому «сейчас здесь» на чате — все, кто с Фреди и его командой.
 SECTIONS["chat"] = "ym:s:startURL=@'/chat/' OR " + FREDI_FILTER
@@ -199,18 +205,27 @@ def register_metrika_routes(app, limiter):
                 site = await _daily(client, days)
                 lektorij = await _daily(client, days, LEKTORIJ_FILTER)
                 fredi = await _daily(client, days, "", FREDI_COUNTER)
+                landing = await _daily(client, days, FREDI_LANDING_FILTER)
         except Exception as e:
             logger.warning("metrika traffic failed: %s", e)
             return {"enabled": True, "error": str(e)[:200]}
 
         rows = []
-        for day in sorted(site.keys() | lektorij.keys() | fredi.keys()):
+        for day in sorted(site.keys() | lektorij.keys() | fredi.keys()
+                          | landing.keys()):
             sv, su = site.get(day, (0, 0))
             lv, lu = lektorij.get(day, (0, 0))
-            fv, fu = fredi.get(day, (0, 0))
+            av, au = fredi.get(day, (0, 0))
+            pv, pu = landing.get(day, (0, 0))
+            # fredi_* — приложение и посадочная вместе, как считалось до
+            # 11.11; по отдельности — в fredi_app_* и fredi_landing_*.
+            # Кто перешёл с посадочной в приложение, попадает в обе части:
+            # сумма — верхняя оценка.
             rows.append({"date": day, "site_visits": sv, "site_users": su,
                          "lektorij_visits": lv, "lektorij_users": lu,
-                         "fredi_visits": fv, "fredi_users": fu})
+                         "fredi_visits": av + pv, "fredi_users": au + pu,
+                         "fredi_app_visits": av, "fredi_app_users": au,
+                         "fredi_landing_visits": pv, "fredi_landing_users": pu})
         tot_site = sum(r["site_users"] for r in rows)
         tot_fredi = sum(r["fredi_users"] for r in rows)
         return {
@@ -222,6 +237,8 @@ def register_metrika_routes(app, limiter):
                 "site_users": tot_site,
                 "lektorij_users": sum(r["lektorij_users"] for r in rows),
                 "fredi_users": tot_fredi,
+                "fredi_app_users": sum(r["fredi_app_users"] for r in rows),
+                "fredi_landing_users": sum(r["fredi_landing_users"] for r in rows),
                 # доля дошедших до приложения — то самое недостающее звено
                 # между «тысяча статей» и «37 человек в приложении»
                 "site_to_fredi_pct": round(100.0 * tot_fredi / tot_site, 2) if tot_site else None,
